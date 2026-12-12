@@ -10,13 +10,13 @@ publication_name: "comm_vue_nuxt"
 
 ## History APIの後継API、Navigation API
 
-Vue RouterのHTML5モードは、`createWebHistory()` がHistory APIの `pushState` と `popstate` を包む形でページ遷移を扱ってきました。
+Vue RouterのHTML5モードは、`createWebHistory()` がHistory APIの `pushState` と `popstate` をラップする形でページ遷移の履歴管理をしていました。
 
 https://router.vuejs.org/guide/essentials/history-mode.html
 
-Web APIには、そのHistory APIに代わる[Navigation API](https://developer.mozilla.org/ja/docs/Web/API/Navigation_API)が存在しています。ナビゲーションの開始や傍受、履歴エントリの走査を、同じドキュメントの遷移として扱えるAPIです。2026年1月には[Baseline Newly Available](https://web-platform-dx.github.io/web-features-explorer/features/navigation)になっています。
+しかしHistory APIにはデバイスごとでの挙動の違いや扱いづらい点がありました。その欠点を補った新たなAPIの[Navigation API](https://developer.mozilla.org/ja/docs/Web/API/Navigation_API)が登場しました。ナビゲーションの開始や傍受、履歴エントリを、SPAの遷移として扱えるWeb APIです。2026年1月には[Baseline Newly Available](https://web-platform-dx.github.io/web-features-explorer/features/navigation)となっており、最新のモダンブラウザであれば動作できます。
 
-12/11にリリースされた[Vue Router 5.7.0](https://github.com/vuejs/router/releases/tag/v5.7.0)では、このAPIを履歴実装として扱う `createNavigationHistory()` がExperimentalとして入りました。[@posva](https://github.com/posva)氏によるPRです。
+12/11にリリースされた[Vue Router 5.7.0](https://github.com/vuejs/router/releases/tag/v5.7.0)では、このAPIを履歴実装として扱う `createNavigationHistory()` がExperimentalとして入りました。
 
 https://github.com/vuejs/router/pull/2999
 
@@ -24,7 +24,7 @@ https://github.com/vuejs/router/pull/2999
 
 https://x.com/posva/status/2131069242925633751
 
-今回は `createNavigationHistory()` が何を置き換え、どこまで `createWebHistory()` と同じように扱えるのかを、現時点での実装とE2Eテスト観点から紹介します。
+今回はこの `createNavigationHistory()` がどう動作して、どこまで `createWebHistory()` と同じように扱えるのか、現時点での実装とE2Eテスト観点から紹介します。
 
 ## `createNavigationHistory` とは何か
 
@@ -87,13 +87,17 @@ stateの置き場所だけ、History APIと違う点があります。`{ path: '
 | ハッシュをbaseに含める | `createWebHashHistory` が別 | 含めない |
 | スクロールとフォーカス | ルーターが管理 | 自前の `navigate` は `scroll` と `focusReset` を `manual` にする |
 
-自前の遷移は `navigation.navigate()` です。`history` オプションに `'push'` か `'replace'` を渡します。URLが変わらない `replace` で `state` だけ更新するときは、`navigation.updateCurrentEntry()` を使います。
+ルーターから呼ぶ `push` や `replace`、`go` は同じです。違うのは、その中で触るブラウザのAPIです。
 
-戻る・進むでは、対象が現在の履歴の中にあれば `navigation.traverseTo()` です。範囲の外や `go(0)` の再読み込みは、従来の `history.go()` に落ちます。
-
-ルーター以外が起こした戻る・進むと、ハッシュだけの変更は、これまで `popstate` で受け取っていたのと同じくリスナーへ通知します。通知の種類は `NavigationType.pop` です。前後はエントリの `index` の差で決めています。
-
-`navigate()` の `Promise` が `AbortError` 以外で失敗したときは、`location.assign()` か `location.replace()` へフォールバックします。新しい遷移で中断された場合は無視します。
+| 操作 | `createWebHistory` | `createNavigationHistory` |
+| --- | --- | --- |
+| `push` | 現在のエントリに `forward` を書いてから `pushState` | `navigate()` に `history: 'push'` |
+| `replace` | `replaceState`。`position` は維持 | URLが変わるなら `history: 'replace'`。同じURLで `state` だけなら `updateCurrentEntry()` |
+| `go` | 常に `history.go()` | 同一オリジンの履歴内は `traverseTo()`。範囲外と `go(0)` は `history.go()` |
+| ブラウザの戻る・進む | `popstate`。向きは `history.state` の `position` の差 | `currententrychange`。向きはエントリの `index` の差。自前の遷移は通知しない |
+| ハッシュだけ | `state` の無い `popstate` を受け、`replace` で付け直す | `hashChange` として、戻る・進むと同じく通知 |
+| 失敗 | `pushState` が例外なら `location.assign()` か `replace()` | `committed` が `AbortError` 以外なら同じフォールバック。中断は無視 |
+| ガード拒否の復元 | `popstate` を一時停止 | 対象エントリの `key` で一時停止。途中の別遷移でずれるTODOがある |
 
 ## フォーカスはブラウザに任せない
 
@@ -208,13 +212,6 @@ Vue Router 5.7.0から履歴管理にNavigation APIを扱う `createNavigationHi
 
 ほかのライブラリやフレームワークも、Experimentalとしての提供や一部APIを使ってみるもの、プロダクションコードとして使っているもの、議論のままのものに分かれています。
 
-[@posva](https://github.com/posva)氏は、ルーター全体をNavigation APIへ寄せるPRは範囲が広すぎるとして見送り、今回の `createNavigationHistory()` を採ったと書いています。合わせる時期は2027年で、いまはまだBaselineのNewly Availableであり、Safari 2025では未対応だとしています。2027年末には広く使えるようになり、2028年の初めには既定になるかもしれない、という見通しです。
+[@posva](https://github.com/posva)氏は、ルーター全体をNavigation APIへ寄せるPRは範囲が広すぎるとして見送り、今回の `createNavigationHistory()` の手法を採ったと書かれています。いまはまだBaselineのNewly Availableであり、Safari 2025では未対応だとしています。ですが来年の2027年末には広く使えるようになって、2028年の初めには既定のものとなるかもしれないと述べています。
 
 https://github.com/vuejs/router/pull/2551#issuecomment-7583052025
-
-## 参考情報
-
-- [Vue Router v5.7.0](https://github.com/vuejs/router/releases/tag/v5.7.0)
-- [feat(experimental): createNavigationHistory](https://github.com/vuejs/router/pull/2999)
-- [posva氏による見通し](https://github.com/vuejs/router/pull/2551#issuecomment-7583052025)
-- [Navigation API - MDN](https://developer.mozilla.org/ja/docs/Web/API/Navigation_API)
