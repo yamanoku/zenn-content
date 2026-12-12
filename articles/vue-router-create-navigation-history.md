@@ -16,7 +16,7 @@ https://router.vuejs.org/guide/essentials/history-mode.html
 
 しかしHistory APIにはデバイスごとでの挙動の違いや扱いづらい点がありました。その欠点を補った新たなAPIの[Navigation API](https://developer.mozilla.org/ja/docs/Web/API/Navigation_API)が登場しました。ナビゲーションの開始や傍受、履歴エントリを、SPAの遷移として扱えるWeb APIです。2026年1月には[Baseline Newly Available](https://web-platform-dx.github.io/web-features-explorer/features/navigation)となっており、最新のモダンブラウザであれば動作できます。
 
-12/11にリリースされた[Vue Router 5.7.0](https://github.com/vuejs/router/releases/tag/v5.7.0)では、このAPIを履歴実装として扱う `createNavigationHistory()` がExperimentalとして入りました。
+12/11にリリースされた[Vue Router 5.7.0](https://github.com/vuejs/router/releases/tag/v5.7.0)では、このAPIを履歴実装に使う `createNavigationHistory()` がExperimentalとして入りました。
 
 https://github.com/vuejs/router/pull/2999
 
@@ -71,7 +71,7 @@ E2E上では、次の挙動がテストされています。
 
 - [`push` と `replace`、ブラウザの戻る・進む、`router.go()`、および `<RouterLink>` のクリック](https://github.com/vuejs/router/blob/v5.7.0/packages/router/e2e/specs/navigation-history.spec.ts#L29-L50)
 - [リロード後も、Navigation API側のエントリの `state` が残る](https://github.com/vuejs/router/blob/v5.7.0/packages/router/e2e/specs/navigation-history.spec.ts#L52-L67)
-- [ナビゲーションガードが戻る操作が拒否されたとき、URLを前へ戻す](https://github.com/vuejs/router/blob/v5.7.0/packages/router/e2e/specs/navigation-history.spec.ts#L69-L97)
+- [戻る操作をナビゲーションガードが拒否したとき、URLを前へ戻す](https://github.com/vuejs/router/blob/v5.7.0/packages/router/e2e/specs/navigation-history.spec.ts#L69-L97)
 - [`#bottom-link` のようなフラグメントだけの遷移](https://github.com/vuejs/router/blob/v5.7.0/packages/router/e2e/specs/navigation-history.spec.ts#L99-L106)
 - [履歴ごとのスクロール位置の復元](https://github.com/vuejs/router/blob/v5.7.0/packages/router/e2e/specs/navigation-history.spec.ts#L108-L126)
 
@@ -79,49 +79,43 @@ stateの置き場所だけ、History APIと違う点があります。`{ path: '
 
 ## `createWebHistory` との違い
 
+`createNavigationHistory()` と、これまで使われてきた `createWebHistory()` との違いをまとめます。
+
 | | `createWebHistory` | `createNavigationHistory` |
 | --- | --- | --- |
-| API | History API | Navigation API |
-| export | `vue-router` | `vue-router/experimental` |
+| Web API | History API | Navigation API |
 | stateの場所 | `history.state` | `navigation.currentEntry.getState()`。`history.state` は `null` |
-| ハッシュをbaseに含める | `createWebHashHistory` が別 | 含めない |
-| スクロールとフォーカス | ルーターが管理 | 自前の `navigate` は `scroll` と `focusReset` を `manual` にする |
+| ハッシュルーティング | `createWebHashHistory()` で使用できる | 使用できない |
 
-ルーターから呼ぶ `push` や `replace`、`go` は同じです。違うのは、その中で触るブラウザのAPIです。
+ルーターから呼ぶ `push` や `replace`、`go` は同じ動作を実現していますが、内部のAPI処理は異なります。
 
 | 操作 | `createWebHistory` | `createNavigationHistory` |
 | --- | --- | --- |
 | `push` | 現在のエントリに `forward` を書いてから `pushState` | `navigate()` に `history: 'push'` |
-| `replace` | `replaceState`。`position` は維持 | URLが変わるなら `history: 'replace'`。同じURLで `state` だけなら `updateCurrentEntry()` |
-| `go` | 常に `history.go()` | 同一オリジンの履歴内は `traverseTo()`。範囲外と `go(0)` は `history.go()` |
-| ブラウザの戻る・進む | `popstate`。向きは `history.state` の `position` の差 | `currententrychange`。向きはエントリの `index` の差。自前の遷移は通知しない |
-| ハッシュだけ | `state` の無い `popstate` を受け、`replace` で付け直す | `hashChange` として、戻る・進むと同じく通知 |
-| 失敗 | `pushState` が例外なら `location.assign()` か `replace()` | `committed` が `AbortError` 以外なら同じフォールバック。中断は無視 |
-| ガード拒否の復元 | `popstate` を一時停止 | 対象エントリの `key` で一時停止。途中の別遷移でずれるTODOがある |
+| `replace` | `replaceState`。`position` は維持 | URLが変わるなら `history: 'replace'`。<br>同じURLで `state` だけなら `updateCurrentEntry()` |
+| `go` | 常に `history.go()` | 同一オリジンの履歴内は `traverseTo()`。<br>範囲外と `go(0)` は `history.go()` |
+| ブラウザの戻る・進む | `popstate` | `currententrychange` |
+| ハッシュだけ | `state` の無い `popstate` を受け、`replace` で付け直す | `hashChange` |
+| 失敗 | `pushState` が例外なら `location.assign()` か `replace()` | `committed` が `AbortError` 以外なら `location.assign()` か `replace()` |
+| ナビゲーションガード拒否時の復元 | `popstate` を一時停止 | 対象エントリの `key` で一時停止 |
 
-## フォーカスはブラウザに任せない
-
-Navigation APIの `NavigateEvent.intercept()` は、遷移後のスクロールやフォーカスをブラウザへ任せられます。一方で`createNavigationHistory()` は、遷移に対して両方を `manual` にしています。
-
-コメントには、スクロールとフォーカスはルーターが扱う、とあります。
-
-https://github.com/vuejs/router/blob/v5.7.0/packages/router/src/history/navigation.ts#L127-L128
-
-ブラウザ標準のフォーカス移動は、この指定では起きません。スクリーンリーダーへページ遷移を伝えることや、遷移先へフォーカスを移すことは、この対応だけでは増えません。
-
-スクロールも同様です。`push` の前に現在位置を保存し、進んだ場合の古いスクロール位置は削除されます。
-
-## 注意点
-
-`createNavigationHistory()` は**Experimental**です。現時点においてはAPIの形や、挙動が変わる可能性があるのを踏まえ本番で扱うのは控えた方が良いでしょう。
-
-`history.state` を直接読んでいるコードは、この履歴実装では値を取れません。Vue Router自身が載せる状態は、Navigation API側への履歴とされるためです。
-
-ソースには、既知のずれも残っています。`go(delta, false)` でリスナーを止めた走査の途中に、別のナビゲーションが入るとURLとルートがずれる、というTODOコメントがあります。WebKitではその走査が中断され、ChromiumとFirefoxでは遅れてコミットされる、とも書かれています。
+ナビゲーションガード拒否時の復元については、`go(delta, false)` によって移動処理を一時停止している間に別のナビゲーションが発生すると、URLとルーターとの状態がずれてしまうというコメントがあります。WebKitでは中断され、ChromiumとFirefoxでは遅れてコミットされ、ブラウザ間で挙動が一致しないため現在はpause/resumeで擬似的に対処していると書かれています。
 
 https://github.com/vuejs/router/blob/v5.7.0/packages/router/src/history/navigation.ts#L54-L59
 
-ガードが履歴移動を拒否したあとの復元は、この一時停止でエミュレートしています。ルーターがナビゲーションの復元を自分で持つまでの暫定、という位置づけです。
+## フォーカス・スクロール管理はルーター側に委ねる
+
+Navigation APIの `NavigateEvent.intercept()` は、遷移後のフォーカスのリセット処理やスクロールの復元を自動で行います。一方で `createNavigationHistory()` は、双方の設定を `manual` としています。コメントには「スクロールとフォーカスはルーターが扱う」と書かれています。
+
+https://github.com/vuejs/router/blob/v5.7.0/packages/router/src/history/navigation.ts#L127-L128
+
+スクリーンリーダーへページ遷移を伝えることや遷移先へフォーカスを移すこと、スクロール位置の復元など、これまで通りアプリケーション側で独自で制御する必要があります。
+
+## 注意点
+
+`createNavigationHistory()` は**Experimental**です。今のAPIは、形と挙動にまだ変更の余地があります。本番で扱うのは控えた方が良いでしょう。
+
+`history.state` を直接読んでいるコードは、この履歴実装では値を取れません。Vue Router自身が載せる状態は、Navigation API側への履歴とされるためです。
 
 ## ほかフレームワークでの対応状況
 
@@ -129,7 +123,7 @@ https://github.com/vuejs/router/blob/v5.7.0/packages/router/src/history/navigati
 
 | フレームワーク | Navigation APIの対応状況 |
 | --- | --- |
-| Angular | `withExperimentalPlatformNavigation()`として実装 |
+| Angular | `withExperimentalPlatformNavigation()` として実装 |
 | Remix 3 | クライアント側の遷移実装で使用中。 |
 | React Router | 議論のみ。本体の履歴実装には未採用 |
 | Next.js | 履歴の更新はHistory APIのまま。取りこぼした戻る操作の検知にだけ使用 |
@@ -144,7 +138,7 @@ https://angular.dev/api/router/withExperimentalPlatformNavigation
 
 `provideRouter()` に渡すと、ロケーション戦略がNavigation APIになります。プレーンな `<a>` をルーターが横取りしてSPA遷移にできること、スクロールとフォーカスを `manual` と `after-transition` で選べることが利点として挙げられています。`focusReset` は、この機能を有効にしたときだけ効きます。
 
-[atscott](https://github.com/atscott)氏は2026年9月に、experimentalの次はdev previewへ上げる、と[Issue](https://github.com/angular/angular/issues/53321#issuecomment-5542886964)に書いていますが、この記事の執筆時点の公開ドキュメントは、まだExperimentalのままです。
+[atscott](https://github.com/atscott)氏は2026年9月に、experimentalの次はdev previewへ上げると[Issue](https://github.com/angular/angular/issues/53321#issuecomment-5542886964)に書いています。この記事の執筆時点の公開ドキュメントは、まだExperimentalのままです。
 
 ### Remix
 
@@ -198,7 +192,7 @@ https://github.com/sveltejs/kit/issues/5478
 
 しかし、そのIssueは2026年8月にクローズとなりました。クローズされた理由は、[`$page.state` とページ離脱時の状態をキャプチャするスナップショットヘルパーが実装されたため](https://github.com/sveltejs/kit/issues/5478#issuecomment-1911758201)です。
 
-Svelteのコアチームは今現在Navigation APIを採用することに消極的です。古いブラウザに対応しているSvelteKitユーザーがまだ十分に多いため、SvelteKit 3では現実的に変更することはできないと考えています。一方で、SvelteKit 4が出るときに間違いなく採用したいと語っています。
+Svelteのコアチームは今現在Navigation APIを採用することに消極的です。古いブラウザに対応しているSvelteKitユーザーがまだ十分に多いため、SvelteKit 3では現実的に変更できないと考えています。一方で、SvelteKit 4が出るときに間違いなく採用したいと語っています。
 
 https://github.com/sveltejs/kit/issues/5277#issuecomment-4055076601
 
