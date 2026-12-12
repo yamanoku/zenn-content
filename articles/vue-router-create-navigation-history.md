@@ -202,10 +202,16 @@ Nuxtのクライアント遷移はVue Routerを扱っています。`createNavig
 
 ## まとめ
 
-Vue Router 5.7.0から履歴管理にNavigation APIを扱う `createNavigationHistory()` が実験的に加わりました。`push` や `replace`、戻る・進む、フラグメント、エントリ単位のスクロール復元は、これまでのHistory APIと同様に動作しています。明確な違いは、履歴の状態の置き場所と、Navigation APIが無い環境では動作しない点です。
+Vue Router 5.7.0から履歴管理にNavigation APIを扱う `createNavigationHistory()` が実験的に加わりました。`push` や `replace`、戻る・進む、フラグメント、エントリ単位のスクロール復元は、これまでのHistory APIと同様に動作しています。明確な違いは、履歴の状態の置き場所と、Navigation APIが無い環境では動作しない点です。自分のVue.jsプロジェクトでも試験的に `createNavigationHistory()` を使ってみています。
 
-ほかのライブラリやフレームワークも、Experimentalとしての提供や一部APIを使ってみるもの、プロダクションコードとして使っているもの、議論のままのものに分かれています。
+https://github.com/yamanoku/vue_portfolio_template/pull/2950
 
 [@posva](https://github.com/posva)氏は、ルーター全体をNavigation APIへ寄せるPRは範囲が広すぎるとして見送り、今回の `createNavigationHistory()` の手法を採ったと書かれています。いまはまだBaselineのNewly Availableであり、Safari 2025では未対応だとしています。ですが来年の2027年末には広く使えるようになって、2028年の初めには既定のものとなるかもしれないと述べています。
 
 https://github.com/vuejs/router/pull/2551#issuecomment-7583052025
+
+Navigation APIはInteropというブラウザ間でのWeb標準の相互運用性を向上するプロジェクトにて2025、2026年に対象となっており、前述したとおり最新のモダンブラウザであれば動作できます。ですが各フレームワークのフィードバックにもあったように、一部動作で齟齬があるブラウザもあります。
+
+ほかのフレームワークも、Experimentalとしての提供や一部APIを使ってみるもの、プロダクションコードとして使っているもの、議論のままのものに分かれています。
+
+まだまだ不安定なAPIではありますが、従来のHistory APIよりも優れた点も多いため、ルーティングライブラリという形でなく範囲を小さく積極的に使っていき、問題があればフィードバックをしていくのが必要だと思います。引き続きNavigation APIとそれを用いたライブラリの動向を追っていき、開発に役立てていきたいです。
